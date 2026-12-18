@@ -1,0 +1,95 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model AdminUser {
+  id           String               @id @default(cuid())
+  email        String               @unique
+  name         String
+  passwordHash String
+  isActive     Boolean              @default(true)
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+  sessions     AdminSession[]
+  otpChallenges OtpChallenge[]
+  auditLogs    PriceSettingsAudit[]
+}
+
+model AdminSession {
+  id        String    @id @default(cuid())
+  userId    String
+  user      AdminUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model OtpChallenge {
+  id         String    @id @default(cuid())
+  userId     String
+  user       AdminUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash   String
+  purpose    String    @default("ADMIN_LOGIN")
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId, expiresAt])
+}
+
+model PriceEngineSettings {
+  id                  Int      @id @default(1)
+  importDutyPct       Float    @default(15)
+  gstPct              Float    @default(3)
+  goldLocalBasisPct   Float    @default(0.55)
+  goldPurityFactor    Float    @default(0.995)
+  goldShopMarginInr   Float    @default(0)
+  gold22kRatio        Float    @default(0.925)
+  gold22kMarginInr    Float    @default(0)
+  silverLocalBasisPct Float    @default(1.65)
+  silverPurityFactor  Float    @default(0.999)
+  silverShopMarginInr Float    @default(0)
+  isRateFrozen        Boolean  @default(false)
+  frozenGold24kInr    Int?
+  frozenGold22kInr    Int?
+  frozenSilver999Inr  Int?
+  noticeBanner        String   @default("Naveen Jewellers, Ratanada · Open 10:30 AM – 8:30 PM")
+  updatedAt           DateTime @updatedAt
+}
+
+model PriceSettingsAudit {
+  id               String     @id @default(cuid())
+  adminUserId      String?
+  adminUser        AdminUser? @relation(fields: [adminUserId], references: [id], onDelete: SetNull)
+  adminEmail       String
+  reason           String
+  settingsSnapshot Json
+  createdAt        DateTime   @default(now())
+
+  @@index([createdAt])
+}
+
+model DailyMarketStats {
+  id             String   @id @default(cuid())
+  dateIst        String
+  itemId         String
+  openPrice      Int
+  highPrice      Int
+  lowPrice       Int
+  prevClosePrice Int?
+  lastPrice      Int
+  updatedAt      DateTime @updatedAt
+
+  @@unique([dateIst, itemId])
+  @@index([dateIst])
+}

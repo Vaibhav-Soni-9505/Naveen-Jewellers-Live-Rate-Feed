@@ -1,0 +1,435 @@
+@import "tailwindcss";
+
+/* Light Theme: Richer Warm Sand-Champagne + Dark Espresso Gradient Buttons */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-page: #EFE4D2;
+  --bg-section-alt: #E8DAC3;
+  --bg-hero-gradient: radial-gradient(ellipse at 25% 15%, #F6ECE0 0%, #EADBC4 55%, #E3D0B4 100%);
+  --bg-surface: #FAF5EC;
+  --bg-chrome: #FAF5EC;
+  --bg-elevated: #E6D7C0;
+  --bg-inset: #DAC8AC;
+  --text-primary: #170E09;
+  --text-secondary: #4D3D31;
+  --text-muted: #6E5B4C;
+  --gold-primary: #6D4405;
+  --gold-bright: #7A4E06;
+  --gold-soft-bg: rgba(109, 68, 5, 0.10);
+  --terracotta: #8C3420;
+  --border-subtle: #D4C2A6;
+  --border-gold: rgba(109, 68, 5, 0.44);
+  --tick-up: #15803D;
+  --tick-up-bg: #DCFCE7;
+  --tick-down: #B91C1C;
+  --tick-down-bg: #FEE2E2;
+  --btn-primary-bg: #1A0F0A;
+  --btn-primary-text: #F7E8C2;
+  --btn-pill-gradient: linear-gradient(135deg, #2D1A12 0%, #140B07 100%);
+  --nav-scrolled-bg: rgba(234, 219, 196, 0.94);
+  --shadow-card: 0 18px 42px -14px rgba(26, 15, 10, 0.16);
+  --scroll-track: #EFE4D2;
+  --scroll-thumb: #C8B08E;
+  --scroll-thumb-hover: #9B7846;
+}
+
+/* Dark Theme: Obsidian Espresso & Royal Champagne Gold (Cohesive Luxury Jewellery Palette) */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-page: #100805;
+  --bg-section-alt: #140B08;
+  --bg-hero-gradient:
+    radial-gradient(ellipse at 72% 28%, rgba(212, 168, 92, 0.11) 0%, transparent 52%),
+    radial-gradient(ellipse at 18% 22%, rgba(128, 86, 46, 0.14) 0%, transparent 55%),
+    linear-gradient(165deg, #1B100B 0%, #110805 55%, #0B0503 100%);
+  --bg-surface: #1B110C;
+  --bg-chrome: #120906;
+  --bg-elevated: #261812;
+  --bg-inset: #130A07;
+  --text-primary: #FAF3E8;
+  --text-secondary: #DBCAB9;
+  --text-muted: #B6A18E;
+  --gold-primary: #D4AA63;
+  --gold-bright: #E8C580;
+  --gold-soft-bg: rgba(232, 197, 128, 0.11);
+  --terracotta: #8C3B24;
+  --border-subtle: rgba(232, 197, 128, 0.16);
+  --border-gold: rgba(232, 197, 128, 0.36);
+  --tick-up: #6EE7B7;
+  --tick-up-bg: rgba(16, 185, 129, 0.16);
+  --tick-down: #FCA5A5;
+  --tick-down-bg: rgba(239, 68, 68, 0.16);
+  --btn-primary-bg: #2B1B12;
+  --btn-primary-text: #FAF3E8;
+  --btn-pill-gradient: linear-gradient(135deg, #3A2519 0%, #24160E 60%, #180E08 100%);
+  --nav-scrolled-bg: rgba(16, 8, 5, 0.90);
+  --shadow-card: 0 24px 64px -16px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(232, 197, 128, 0.08);
+  --scroll-track: #100805;
+  --scroll-thumb: #382419;
+  --scroll-thumb-hover: #6E4C2F;
+}
+
+:root {
+  --font-heading: 'Cormorant', Georgia, serif;
+  --font-numerals: 'Lora', Georgia, serif;
+  --font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--bg-page);
+    color: var(--text-primary);
+    font-family: var(--font-body);
+    overflow-x: clip;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+    transition: background-color 240ms ease, color 240ms ease;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+  }
+
+  ::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--scroll-track);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--scroll-thumb);
+    border-radius: 9999px;
+    border: 2px solid var(--scroll-track);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scroll-thumb-hover);
+  }
+
+  body {
+    overflow-x: clip;
+  }
+
+  h1, h2, h3, .font-serif-royal {
+    font-family: var(--font-heading);
+    font-variant-numeric: lining-nums tabular-nums;
+    font-feature-settings: "lnum" 1, "tnum" 1;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--gold-bright);
+    outline-offset: 2px;
+  }
+
+  /* Strip bright native browser spin arrows inside decimal/numeric inputs */
+  input[type="number"]::-webkit-outer-spin-button,
+  input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+}
+
+/* Increase logo contrast only on Light surfaces (Navbar & Footer) */
+[data-theme="light"] .nj-brand-logo {
+  filter: brightness(0.68) contrast(1.34) saturate(1.18) drop-shadow(0 1px 1px rgba(26, 15, 10, 0.25));
+}
+
+.font-numerals,
+.tabular-nums {
+  font-family: var(--font-numerals);
+  font-variant-numeric: lining-nums tabular-nums;
+  font-feature-settings: "lnum" 1, "tnum" 1;
+}
+
+@layer components {
+  .btn-royal-primary {
+    background: var(--btn-pill-gradient);
+    color: var(--btn-primary-text);
+    border: 1px solid var(--border-gold);
+    box-shadow: 0 8px 20px -10px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(232, 197, 128, 0.14);
+    transition: transform 200ms ease, border-color 200ms ease, box-shadow 200ms ease, opacity 200ms ease;
+  }
+
+  .btn-royal-primary:hover:not(:disabled) {
+    transform: translateY(-1px);
+    border-color: var(--gold-bright);
+    box-shadow: 0 12px 24px -10px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(232, 197, 128, 0.22);
+  }
+
+  .btn-royal-secondary {
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+    border: 1px solid var(--border-gold);
+    transition: background-color 200ms ease, border-color 200ms ease, transform 200ms ease;
+  }
+
+  .btn-royal-secondary:hover:not(:disabled) {
+    background-color: var(--bg-elevated);
+    border-color: var(--gold-bright);
+  }
+}
+
+@keyframes tickUpFlash {
+  0%, 100% {
+    background-color: var(--tick-up-bg);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+  30% {
+    background-color: rgba(16, 185, 129, 0.36);
+    box-shadow: 0 0 14px 0 rgba(16, 185, 129, 0.24);
+  }
+  65% {
+    background-color: var(--tick-up-bg);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+
+@keyframes tickDownFlash {
+  0%, 100% {
+    background-color: var(--tick-down-bg);
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
+  }
+  30% {
+    background-color: rgba(239, 68, 68, 0.36);
+    box-shadow: 0 0 14px 0 rgba(239, 68, 68, 0.24);
+  }
+  65% {
+    background-color: var(--tick-down-bg);
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
+  }
+}
+
+@keyframes logoRevealSmooth {
+  0% {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes preloaderAuraPulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes preloaderRingSpin {
+  0% {
+    transform: rotate(0deg) scale(0.92);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: rotate(90deg) scale(1.06);
+    opacity: 0.25;
+  }
+}
+
+@keyframes preloaderSheenSweep {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.75;
+  }
+  80% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateX(260%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+@keyframes progressFillSmooth {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes sparklePulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.9) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12) rotate(12deg);
+  }
+}
+
+@keyframes goldSheen {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.flash-up {
+  animation: tickUpFlash 1.6s ease-in-out infinite;
+}
+
+.flash-down {
+  animation: tickDownFlash 1.6s ease-in-out infinite;
+}
+
+.animate-logo-smooth {
+  will-change: transform, opacity;
+  animation: logoRevealSmooth 1150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-preloader-aura {
+  will-change: transform, opacity;
+  animation: preloaderAuraPulse 2200ms ease-in-out infinite;
+}
+
+.animate-preloader-ring {
+  will-change: transform, opacity;
+  animation: preloaderRingSpin 2500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-preloader-sheen {
+  will-change: transform, opacity;
+  animation: preloaderSheenSweep 1500ms cubic-bezier(0.4, 0, 0.2, 1) 450ms forwards;
+}
+
+.animate-progress-fill {
+  transform-origin: left center;
+  will-change: transform;
+  animation: progressFillSmooth 2300ms cubic-bezier(0.25, 1, 0.5, 1) forwards;
+}
+
+.animate-sparkle {
+  animation: sparklePulse 3.2s ease-in-out infinite;
+}
+
+.card-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(231, 200, 174, 0.14), transparent);
+  transform: translateX(-120%);
+  animation: goldSheen 2.2s ease-out 0.6s 1 forwards;
+  pointer-events: none;
+}
+
+.card-sheen:hover::after {
+  animation: goldSheen 1.2s ease-out forwards;
+}
+
+@keyframes chartDrawLine {
+  0% {
+    stroke-dashoffset: 100;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes chartFadeArea {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes chartFlowPulse {
+  0% {
+    stroke-dashoffset: 100;
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0.9;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+
+@keyframes beaconPing {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.75;
+  }
+  75%, 100% {
+    transform: scale(2.35);
+    opacity: 0;
+  }
+}
+
+.animate-chart-line {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: chartDrawLine 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-chart-area {
+  animation: chartFadeArea 850ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-chart-flow {
+  stroke-dasharray: 16 84;
+  animation: chartFlowPulse 3.4s linear infinite;
+}
+
+.animate-beacon-ping {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: beaconPing 2.2s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .flash-up,
+  .flash-down,
+  .animate-logo-smooth,
+  .animate-preloader-aura,
+  .animate-preloader-ring,
+  .animate-preloader-sheen,
+  .animate-progress-fill,
+  .animate-sparkle,
+  .animate-chart-line,
+  .animate-chart-area,
+  .animate-chart-flow,
+  .animate-beacon-ping,
+  .card-sheen::after {
+    animation: none;
+  }
+}
