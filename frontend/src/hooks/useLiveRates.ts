@@ -18,6 +18,8 @@ const INITIAL_HISTORY: RateHistoryMap = {
 };
 
 const MAX_POINTS = 60;
+const HEALTH_SYNC_INTERVAL_MS = 10 * 60 * 1000;
+const VISIBILITY_SYNC_MIN_GAP_MS = 60 * 1000;
 
 function formatIstTickTime(iso: string): string {
   return new Date(iso).toLocaleTimeString('en-IN', {
@@ -75,7 +77,7 @@ export function useLiveRates() {
       });
     };
 
-    fetch('/api/rates/snapshot')
+    fetch('/api/rates')
       .then(async (res) => {
         if (!res.ok) throw new Error('Unable to load initial rates');
         return (await res.json()) as LiveRatesPayload;
@@ -89,7 +91,7 @@ export function useLiveRates() {
         setErrorMessage(err instanceof Error ? err.message : 'Network error');
       });
 
-    const source = new EventSource('/api/rates/stream');
+    const source = new EventSource('/api/stream');
 
     source.onopen = () => {
       if (!active) return;
@@ -114,8 +116,32 @@ export function useLiveRates() {
       setStatus('reconnecting');
     };
 
+    // Silent background /health sync while tab stays visibly open (no UI impact)
+    let lastHealthSyncAt = Date.now();
+    const syncHealthQuietly = () => {
+      if (!active || document.visibilityState !== 'visible') return;
+      lastHealthSyncAt = Date.now();
+      fetch('/health', { cache: 'no-store' }).catch(() => {
+        // Ignore silent background sync errors; EventSource handles stream recovery
+      });
+    };
+
+    const healthTimer = window.setInterval(syncHealthQuietly, HEALTH_SYNC_INTERVAL_MS);
+    const onVisibilityChange = () => {
+      if (
+        active &&
+        document.visibilityState === 'visible' &&
+        Date.now() - lastHealthSyncAt >= VISIBILITY_SYNC_MIN_GAP_MS
+      ) {
+        syncHealthQuietly();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
     return () => {
       active = false;
+      window.clearInterval(healthTimer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       source.close();
     };
   }, []);

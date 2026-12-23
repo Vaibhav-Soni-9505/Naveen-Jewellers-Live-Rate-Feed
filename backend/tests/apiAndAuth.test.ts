@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
 import bcrypt from 'bcryptjs';
@@ -6,6 +10,7 @@ import { createApp } from '../src/app.js';
 import { SnapshotMockProvider } from '../src/priceEngine/providers/mockProvider.js';
 import { GoldApiComProvider } from '../src/priceEngine/providers/goldApiComProvider.js';
 import { formatNetworkError } from '../src/priceEngine/providers/networkError.js';
+import { SiftingProvider, type MinimalWebSocket } from '../src/priceEngine/providers/siftingProvider.js';
 import { MemoryRepository } from '../src/repositories/memoryRepository.js';
 import {
   RateService,
@@ -441,7 +446,7 @@ describe('Calculators, Admin Auth, Settings & SSE Stream', () => {
     }) as typeof fetch;
 
     try {
-      const provider = new GoldApiComProvider({ cacheTtlMs: 0 });
+      const provider = new GoldApiComProvider({ cacheTtlMs: 0, cacheFilePath: false });
       const snap = await provider.fetchSnapshot();
       assert.equal(snap.isStale, false);
       assert.equal(snap.gold.price, 3650);
@@ -450,5 +455,211 @@ describe('Calculators, Admin Auth, Settings & SSE Stream', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it('streams Sifting.io WebSocket ticks, persists last rates, reconnects, and serves throttled /api/stream SSE', async () => {
+    class MockWs extends EventEmitter implements MinimalWebSocket {
+      readyState = 0;
+      sent: string[] = [];
+      send(data: string): void {
+        this.sent.push(data);
+      }
+      close(): void {
+        this.readyState = 3;
+      }
+      open(): void {
+        this.readyState = 1;
+        this.emit('open');
+      }
+    }
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nj-sifting-test-'));
+    const cacheFile = path.join(tmpDir, 'last-spot.json');
+    const sockets: Array<{ url: string; ws: MockWs }> = [];
+
+    const provider = new SiftingProvider({
+      apiKey: 'test-sifting-key',
+      cacheFilePath: cacheFile,
+      reconnectDelayMs: 40,
+      fxFallbackIntervalMs: 60_000,
+      fxFetcher: async () => ({ rate: 92.35, source: 'rest-fallback' }),
+      wsFactory: (url) => {
+        const ws = new MockWs();
+        sockets.push({ url, ws });
+        return ws;
+      },
+    });
+
+    let tickNotifications = 0;
+    provider.startStream(() => {
+      tickNotifications += 1;
+    });
+
+    assert.equal(sockets.length, 1);
+    assert.equal(sockets[0].url, 'wss://stream.sifting.io/ws/v1?key=test-sifting-key');
+
+    sockets[0].ws.open();
+    assert.deepEqual(
+      sockets[0].ws.sent.map((raw) => JSON.parse(raw)),
+      [
+        { op: 'subscribe', product: 'com', symbols: ['XAUUSD', 'XAGUSD'] },
+        { op: 'subscribe', product: 'fx', symbols: ['USDINR'] },
+      ]
+    );
+
+    const nowMs = Date.now();
+    sockets[0].ws.emit(
+      'message',
+      JSON.stringify({ f: 'tick', s: 'USDINR', b: 92.31, a: 92.33, p: 92.32, t: nowMs })
+    );
+    sockets[0].ws.emit(
+      'message',
+      JSON.stringify({ f: 'tick', s: 'XAUUSD', b: 3650.1, a: 3650.4, p: 3650.25, t: nowMs })
+    );
+    sockets[0].ws.emit(
+      'message',
+      JSON.stringify({ f: 'tick', s: 'XAGUSD', b: 42.55, a: 42.6, p: 42.57, t: nowMs })
+    );
+
+    assert.ok(tickNotifications >= 1);
+    const snap = await provider.fetchSnapshot();
+    assert.equal(snap.gold.bid, 3650.1);
+    assert.equal(snap.gold.ask, 3650.4);
+    assert.equal(snap.silver.ask, 42.6);
+    assert.equal(snap.usdInr, 92.32);
+    assert.equal(snap.fxSource, 'sifting.io');
+
+    // Verify reconnect after close creates a fresh socket cleanly
+    sockets[0].ws.emit('close', 1006, Buffer.from('drop'));
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(sockets.length, 2);
+
+    provider.stopStream();
+
+    // Verify startup persistence survives restarts/weekend closures without ₹0 rates
+    const restartedProvider = new SiftingProvider({
+      apiKey: 'test-sifting-key',
+      cacheFilePath: cacheFile,
+      fxFetcher: async () => ({ rate: 92.35, source: 'rest-fallback' }),
+      wsFactory: (url) => {
+        const ws = new MockWs();
+        sockets.push({ url, ws });
+        return ws;
+      },
+    });
+    const persistedSnap = await restartedProvider.fetchSnapshot();
+    assert.equal(persistedSnap.gold.ask, 3650.4);
+    assert.equal(persistedSnap.silver.ask, 42.6);
+    assert.equal(persistedSnap.usdInr, 92.32);
+
+    // Verify /api/rates and /api/stream SSE headers + burst throttling
+    const streamRepo = new MemoryRepository();
+    let emitStreamTick: () => void = () => {};
+    let mockGoldPrice = 3650;
+    let snapshotCalls = 0;
+    const streamAppCtx = createApp({
+      repo: streamRepo,
+      pollIntervalMs: 60_000,
+      provider: {
+        name: 'sifting.io',
+        startStream(onTick) {
+          emitStreamTick = onTick;
+        },
+        stopStream() {
+          emitStreamTick = () => {};
+        },
+        async fetchSnapshot() {
+          snapshotCalls += 1;
+          return {
+            gold: { metal: 'XAU', bid: mockGoldPrice, ask: mockGoldPrice, price: mockGoldPrice, timestamp: 1, source: 'sifting.io' },
+            silver: { metal: 'XAG', bid: 42.6, ask: 42.6, price: 42.6, timestamp: 1, source: 'sifting.io' },
+            usdInr: 92.32,
+            fxSource: 'sifting.io',
+            fetchedAt: new Date().toISOString(),
+            isStale: false,
+          };
+        },
+      },
+    });
+    // Override private throttle cleanly for fast unit test via RateService instance on /api/rates & /api/stream
+    streamAppCtx.rateService.start();
+    const server = streamAppCtx.app.listen(0);
+    const addr = server.address() as AddressInfo;
+    const streamBase = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const ratesAliasRes = await fetch(`${streamBase}/api/rates`);
+      assert.equal(ratesAliasRes.status, 200);
+      const ratesJson = (await ratesAliasRes.json()) as { items: Array<{ sell: number }> };
+      assert.equal(ratesJson.items.length, 3);
+
+      const abort = new AbortController();
+      const sseAliasRes = await fetch(`${streamBase}/api/stream`, { signal: abort.signal });
+      assert.equal(sseAliasRes.status, 200);
+      assert.ok(sseAliasRes.headers.get('content-type')?.includes('text/event-stream'));
+      assert.equal(sseAliasRes.headers.get('x-accel-buffering'), 'no');
+      assert.ok(sseAliasRes.headers.get('cache-control')?.includes('no-cache'));
+
+      const reader = sseAliasRes.body!.getReader();
+      const firstChunk = await reader.read();
+      assert.ok(new TextDecoder().decode(firstChunk.value).includes('event: rates'));
+
+      // Fire 4 rapid ticks within 10ms -> throttled cleanly by 1000ms limit (at most 1 immediate dispatch during burst)
+      const callsBeforeBurst = snapshotCalls;
+      mockGoldPrice = 3655;
+      emitStreamTick();
+      mockGoldPrice = 3660;
+      emitStreamTick();
+      mockGoldPrice = 3665;
+      emitStreamTick();
+      mockGoldPrice = 3670;
+      emitStreamTick();
+      await new Promise((r) => setTimeout(r, 30));
+      assert.ok(snapshotCalls - callsBeforeBurst <= 1);
+
+      await reader.cancel().catch(() => {});
+      abort.abort();
+    } finally {
+      streamAppCtx.rateService.stop();
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('persists last valid spot to repository and recovers on cold restart during upstream outage', async () => {
+    const dbRepo = new MemoryRepository();
+    const mock = new SnapshotMockProvider();
+
+    const firstBoot = new RateService({
+      repo: dbRepo,
+      provider: {
+        name: 'sifting.io',
+        async fetchSnapshot() {
+          const s = await mock.fetchSnapshot();
+          return { ...s, fetchedAt: new Date().toISOString(), isStale: false };
+        },
+      },
+    });
+    const firstPayload = await firstBoot.refresh();
+    assert.ok(firstPayload.items[0].sell > 0);
+    await new Promise((r) => setTimeout(r, 20));
+    const saved = await dbRepo.getLastMarketSpot();
+    assert.ok(saved !== null);
+    assert.equal(saved.provider, 'sifting.io');
+
+    // Simulate cold server restart while upstream hasn't delivered a tick yet
+    const rebooted = new RateService({
+      repo: dbRepo,
+      provider: {
+        name: 'sifting.io',
+        async fetchSnapshot() {
+          throw new Error('Waiting for initial Sifting.io WebSocket tick');
+        },
+      },
+    });
+    const recoveredPayload = await rebooted.refresh();
+    assert.equal(recoveredPayload.items[0].sell, firstPayload.items[0].sell);
+    assert.equal(recoveredPayload.feedHealth.isStale, true);
   });
 });

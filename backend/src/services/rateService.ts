@@ -4,7 +4,11 @@ import { calculateRates } from '../priceEngine/priceEngine.js';
 import { formatNetworkError } from '../priceEngine/providers/networkError.js';
 import type { MarketDataProvider } from '../priceEngine/providers/types.js';
 import type { MarketSnapshot, RateItemId } from '../priceEngine/types.js';
-import { settingsToEngineConfig, type AppRepository } from '../repositories/types.js';
+import {
+  settingsToEngineConfig,
+  type AppRepository,
+  type DailyStatsRecord,
+} from '../repositories/types.js';
 
 export type TickDirection = 'up' | 'down' | 'same';
 
@@ -63,6 +67,8 @@ const DEFAULT_POLL_INTERVAL_MS = 15_000;
 const OFF_HOURS_POLL_INTERVAL_MS = 60_000;
 const STALE_AGE_THRESHOLD_MS = 120_000;
 const OUTAGE_LOG_THROTTLE_MS = 120_000;
+const MIN_STREAM_BROADCAST_MS = 1_000;
+const SPOT_DB_PERSIST_INTERVAL_MS = 30_000;
 
 /**
  * Global spot bullion (COMEX/LBMA OTC) is closed Friday 22:00 UTC -> Sunday 22:00 UTC
@@ -92,30 +98,36 @@ export class RateService {
   private readonly repo: AppRepository;
   private readonly pollIntervalMs: number;
   private readonly offHoursPollIntervalMs: number;
+  private readonly streamThrottleMs: number;
   private readonly now: () => Date;
   private readonly sseClients = new Set<Response>();
 
   private pollTimer: NodeJS.Timeout | null = null;
+  private streamThrottleTimer: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private stopped = true;
   private lastMarketSnapshot: MarketSnapshot | null = null;
   private lastLiveFetchAtIso: string | null = null;
   private lastPayload: LiveRatesPayload | null = null;
+  private lastStreamRefreshAtMs = 0;
   private previousSellByItem = new Map<RateItemId, number>();
   private lastDirectionByItem = new Map<RateItemId, TickDirection>();
   private unchangedStreakByItem = new Map<RateItemId, number>();
+  private dailyStatCache = new Map<string, DailyStatsRecord>();
   private lastPollHadMovement = true;
   private sessionHistoryDateIst: string | null = null;
   private sessionHistoryByItem = new Map<RateItemId, RateHistoryPointDto[]>();
   private refreshInFlight: Promise<LiveRatesPayload> | null = null;
   private consecutiveFetchFailures = 0;
   private lastOutageLogAtMs = 0;
+  private lastSpotDbPersistAtMs = 0;
 
   constructor(options: {
     provider: MarketDataProvider;
     repo: AppRepository;
     pollIntervalMs?: number;
     offHoursPollIntervalMs?: number;
+    streamThrottleMs?: number;
     now?: () => Date;
   }) {
     this.provider = options.provider;
@@ -123,10 +135,17 @@ export class RateService {
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.offHoursPollIntervalMs =
       options.offHoursPollIntervalMs ?? Math.max(this.pollIntervalMs, OFF_HOURS_POLL_INTERVAL_MS);
+    this.streamThrottleMs = options.streamThrottleMs ?? MIN_STREAM_BROADCAST_MS;
     this.now = options.now ?? (() => new Date());
   }
 
   getEffectivePollIntervalMs(): number {
+    if (this.provider.startStream) {
+      return isGlobalBullionWeekendClosed(this.now())
+        ? this.offHoursPollIntervalMs
+        : this.streamThrottleMs;
+    }
+
     const current = this.now();
     const inDailyQuietBreak = isGlobalDailyMaintenanceBreak(current) && !this.lastPollHadMovement;
     const baseInterval =
@@ -177,6 +196,10 @@ export class RateService {
     if (!this.stopped) return;
     this.stopped = false;
 
+    this.provider.startStream?.(() => {
+      this.scheduleStreamRefresh();
+    });
+
     const runInitial = async () => {
       try {
         await this.refresh();
@@ -198,6 +221,37 @@ export class RateService {
         }
       }
     }, 20_000);
+  }
+
+  /**
+   * Throttles push-driven WebSocket ticks so SSE clients receive at most 1 broadcast per `streamThrottleMs` (default 1000ms),
+   * using a trailing-edge timer so rapid tick bursts still flush the latest quote cleanly.
+   */
+  scheduleStreamRefresh(): void {
+    if (this.stopped) return;
+    const nowMs = Date.now();
+    const elapsed = nowMs - this.lastStreamRefreshAtMs;
+
+    if (elapsed >= this.streamThrottleMs && !this.refreshInFlight && !this.streamThrottleTimer) {
+      this.dispatchStreamRefresh();
+      return;
+    }
+
+    if (!this.streamThrottleTimer) {
+      const waitMs = Math.max(0, this.streamThrottleMs - elapsed);
+      this.streamThrottleTimer = setTimeout(() => {
+        this.streamThrottleTimer = null;
+        this.dispatchStreamRefresh();
+      }, waitMs);
+    }
+  }
+
+  private dispatchStreamRefresh(): void {
+    if (this.stopped) return;
+    this.lastStreamRefreshAtMs = Date.now();
+    void this.refresh().catch((err) => {
+      this.handleRefreshFailure('Scheduled', err);
+    });
   }
 
   private handleRefreshFailure(phase: 'Initial' | 'Scheduled', err: unknown): void {
@@ -230,7 +284,11 @@ export class RateService {
       clearTimeout(this.pollTimer);
     }
 
-    const delayMs = this.getEffectivePollIntervalMs();
+    // Streaming providers receive live ticks over WebSocket and only need a 60s clock/health check;
+    // REST providers poll at the adaptive poll interval.
+    const delayMs = this.provider.startStream
+      ? this.offHoursPollIntervalMs
+      : this.getEffectivePollIntervalMs();
     this.pollTimer = setTimeout(() => {
       void this.refresh()
         .catch((err) => {
@@ -244,6 +302,11 @@ export class RateService {
 
   stop(): void {
     this.stopped = true;
+    this.provider.stopStream?.();
+    if (this.streamThrottleTimer) {
+      clearTimeout(this.streamThrottleTimer);
+      this.streamThrottleTimer = null;
+    }
     if (this.pollTimer) {
       clearTimeout(this.pollTimer);
       this.pollTimer = null;
@@ -284,6 +347,7 @@ export class RateService {
   async resetTodayStats(): Promise<LiveRatesPayload> {
     const ist = getIstStatus();
     await this.repo.resetDailyStats(ist.dateIst);
+    this.dailyStatCache.clear();
     this.sessionHistoryByItem.clear();
     this.previousSellByItem.clear();
     this.unchangedStreakByItem.clear();
@@ -300,10 +364,20 @@ export class RateService {
 
     const work = (async () => {
       const settings = await this.repo.getSettings();
-      const snapshot =
-        options.reuseCachedSpot && this.lastMarketSnapshot
-          ? this.lastMarketSnapshot
-          : await this.provider.fetchSnapshot();
+      let snapshot: MarketSnapshot;
+      if (options.reuseCachedSpot && this.lastMarketSnapshot) {
+        snapshot = this.lastMarketSnapshot;
+      } else {
+        try {
+          snapshot = await this.provider.fetchSnapshot();
+        } catch (err) {
+          const fallback = await this.loadPersistedSpotFallback(formatNetworkError(err));
+          if (!fallback) {
+            throw err;
+          }
+          snapshot = fallback;
+        }
+      }
 
       this.lastMarketSnapshot = snapshot;
       const recordedAt = new Date().toISOString();
@@ -319,6 +393,16 @@ export class RateService {
           this.provider.name === 'snapshot-mock'
             ? recordedAt
             : snapshot.fetchedAt || recordedAt;
+
+        if (
+          this.provider.name !== 'snapshot-mock' &&
+          Date.now() - this.lastSpotDbPersistAtMs >= SPOT_DB_PERSIST_INTERVAL_MS
+        ) {
+          this.lastSpotDbPersistAtMs = Date.now();
+          void this.persistSpotSnapshot(snapshot);
+        }
+      } else if (!this.lastLiveFetchAtIso && snapshot.fetchedAt) {
+        this.lastLiveFetchAtIso = snapshot.fetchedAt;
       }
 
       const engineConfig = settingsToEngineConfig(settings);
@@ -342,13 +426,24 @@ export class RateService {
       const isDailyBreak = isGlobalDailyMaintenanceBreak(current);
       let anyMovementThisPoll = false;
 
+      const stagnantThreshold = this.provider.startStream ? 5 : 3;
       const items: LiveRateItemDto[] = [];
       for (const item of computed.items) {
         const override = settings.isRateFrozen ? frozenOverrides[item.id] : null;
         const sell =
           typeof override === 'number' && override > 0 ? Math.round(override) : item.sell;
 
-        const stat = await this.repo.upsertDailyStat(ist.dateIst, item.id, sell);
+        const statKey = `${ist.dateIst}:${item.id}`;
+        const cachedStat = this.dailyStatCache.get(statKey);
+        const stat =
+          cachedStat &&
+          sell === cachedStat.lastPrice &&
+          sell <= cachedStat.highPrice &&
+          sell >= cachedStat.lowPrice
+            ? cachedStat
+            : await this.repo.upsertDailyStat(ist.dateIst, item.id, sell);
+        this.dailyStatCache.set(statKey, stat);
+
         const prevSell = this.previousSellByItem.get(item.id);
         const baseline = stat.prevClosePrice ?? stat.openPrice;
         const intradayDelta = sell - baseline;
@@ -372,9 +467,9 @@ export class RateService {
           this.lastDirectionByItem.set(item.id, direction);
         }
 
-        // Stop blinking whenever rate is frozen, feed is stale, global market is in weekend/daily break with no movement, or price stays unchanged for 3+ polls (~45s)
+        // Stop blinking whenever rate is frozen, feed is stale, global market is in weekend/daily break with no movement, or price stays unchanged
         const marketClosedInactive = (isWeekendClosed || isDailyBreak) && !priceChanged;
-        const stagnantNoChange = nextStreak >= 3;
+        const stagnantNoChange = nextStreak >= stagnantThreshold;
         const isChanging =
           !settings.isRateFrozen &&
           !snapshot.isStale &&
@@ -447,6 +542,68 @@ export class RateService {
       if (!options.reuseCachedSpot) {
         this.refreshInFlight = null;
       }
+    }
+  }
+
+  private async loadPersistedSpotFallback(reason: string): Promise<MarketSnapshot | null> {
+    if (this.lastMarketSnapshot) {
+      return {
+        ...this.lastMarketSnapshot,
+        isStale: true,
+        staleReason: reason,
+      };
+    }
+
+    try {
+      const saved = await this.repo.getLastMarketSpot();
+      if (!saved) return null;
+
+      const tsSec = Math.floor(saved.fetchedAt.getTime() / 1000);
+      return {
+        gold: {
+          metal: 'XAU',
+          bid: saved.goldBid ?? saved.goldUsd,
+          ask: saved.goldAsk ?? saved.goldUsd,
+          price: saved.goldUsd,
+          timestamp: tsSec,
+          source: saved.provider,
+        },
+        silver: {
+          metal: 'XAG',
+          bid: saved.silverBid ?? saved.silverUsd,
+          ask: saved.silverAsk ?? saved.silverUsd,
+          price: saved.silverUsd,
+          timestamp: tsSec,
+          source: saved.provider,
+        },
+        usdInr: saved.usdInr,
+        fxSource: saved.fxSource,
+        fetchedAt: saved.fetchedAt.toISOString(),
+        isStale: true,
+        staleReason: reason,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private async persistSpotSnapshot(snapshot: MarketSnapshot): Promise<void> {
+    try {
+      const fetchedAt = snapshot.fetchedAt ? new Date(snapshot.fetchedAt) : new Date();
+      await this.repo.saveLastMarketSpot({
+        goldUsd: snapshot.gold.ask,
+        silverUsd: snapshot.silver.ask,
+        usdInr: snapshot.usdInr,
+        goldBid: snapshot.gold.bid,
+        goldAsk: snapshot.gold.ask,
+        silverBid: snapshot.silver.bid,
+        silverAsk: snapshot.silver.ask,
+        provider: this.provider.name,
+        fxSource: snapshot.fxSource,
+        fetchedAt: Number.isFinite(fetchedAt.getTime()) ? fetchedAt : new Date(),
+      });
+    } catch {
+      // Non-fatal: spot DB persistence should never disrupt live broadcasts
     }
   }
 

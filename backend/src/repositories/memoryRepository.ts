@@ -6,6 +6,7 @@ import type {
   AppRepository,
   AuditLogRecord,
   DailyStatsRecord,
+  LastMarketSpotRecord,
   PersistedSettings,
 } from './types.js';
 
@@ -14,6 +15,7 @@ export class MemoryRepository implements AppRepository {
   private settings: PersistedSettings;
   private audits: AuditLogRecord[] = [];
   private stats = new Map<string, DailyStatsRecord>();
+  private lastMarketSpot: LastMarketSpotRecord | null = null;
   private adminsByEmail = new Map<string, AdminUserRecord>();
   private adminsById = new Map<string, AdminUserRecord>();
   private sessions = new Map<string, AdminSessionRecord>();
@@ -118,6 +120,14 @@ export class MemoryRepository implements AppRepository {
     for (const itemId of ['GOLD_24K_995', 'GOLD_22K', 'SILVER_999_PETI'] as const) {
       this.stats.delete(`${dateIst}:${itemId}`);
     }
+  }
+
+  async getLastMarketSpot(): Promise<LastMarketSpotRecord | null> {
+    return this.lastMarketSpot ? { ...this.lastMarketSpot } : null;
+  }
+
+  async saveLastMarketSpot(spot: LastMarketSpotRecord): Promise<void> {
+    this.lastMarketSpot = { ...spot };
   }
 
   async findAdminByEmail(email: string): Promise<AdminUserRecord | null> {

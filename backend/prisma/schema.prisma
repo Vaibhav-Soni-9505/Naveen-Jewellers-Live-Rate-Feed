@@ -93,3 +93,18 @@ model DailyMarketStats {
   @@unique([dateIst, itemId])
   @@index([dateIst])
 }
+
+model LastMarketSpot {
+  id        Int      @id @default(1)
+  goldUsd   Float
+  silverUsd Float
+  usdInr    Float
+  goldBid   Float?
+  goldAsk   Float?
+  silverBid Float?
+  silverAsk Float?
+  provider  String
+  fxSource  String
+  fetchedAt DateTime
+  updatedAt DateTime @updatedAt
+}

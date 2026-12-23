@@ -22,8 +22,9 @@ const { app, rateService } = createApp({
 rateService.start();
 
 const server = app.listen(port, () => {
+  const cadenceLabel = provider.startStream ? 'stream=1000ms' : `poll=${pollIntervalMs}ms`;
   console.log(
-    `Naveen Jewellers backend listening on http://localhost:${port} | storage=${repo.kind} | provider=${provider.name} | poll=${pollIntervalMs}ms`
+    `Naveen Jewellers backend listening on http://localhost:${port} | storage=${repo.kind} | provider=${provider.name} | ${cadenceLabel}`
   );
 });
 

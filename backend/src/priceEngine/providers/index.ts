@@ -1,9 +1,10 @@
 import { GoldApiComProvider } from './goldApiComProvider.js';
 import { GoldApiProvider } from './goldApiProvider.js';
 import { SnapshotMockProvider } from './mockProvider.js';
+import { SiftingProvider } from './siftingProvider.js';
 import type { MarketDataProvider } from './types.js';
 
-export type ProviderName = 'gold-api.com' | 'goldapi.io' | 'snapshot';
+export type ProviderName = 'gold-api.com' | 'goldapi.io' | 'sifting' | 'snapshot';
 
 export function createMarketProvider(
   preferred?: string,
@@ -15,6 +16,14 @@ export function createMarketProvider(
 
   if (mode === 'snapshot') {
     return new SnapshotMockProvider();
+  }
+
+  if (mode === 'sifting' || mode === 'sifting.io') {
+    const apiKey = env.SIFTING_API_KEY?.trim();
+    if (!apiKey) {
+      throw new Error('SIFTING_API_KEY is required when MARKET_PROVIDER=sifting.');
+    }
+    return new SiftingProvider({ apiKey, usdInrOverride });
   }
 
   if (mode === 'goldapi.io') {

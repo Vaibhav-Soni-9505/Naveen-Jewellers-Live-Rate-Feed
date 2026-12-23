@@ -6,6 +6,7 @@ import type {
   AppRepository,
   AuditLogRecord,
   DailyStatsRecord,
+  LastMarketSpotRecord,
   PersistedSettings,
 } from './types.js';
 
@@ -149,6 +150,56 @@ export class PrismaRepository implements AppRepository {
   async resetDailyStats(dateIst: string): Promise<void> {
     await this.prisma.dailyMarketStats.deleteMany({
       where: { dateIst },
+    });
+  }
+
+  async getLastMarketSpot(): Promise<LastMarketSpotRecord | null> {
+    const row = await this.prisma.lastMarketSpot.findUnique({
+      where: { id: 1 },
+    });
+    if (!row) return null;
+    return {
+      goldUsd: row.goldUsd,
+      silverUsd: row.silverUsd,
+      usdInr: row.usdInr,
+      goldBid: row.goldBid,
+      goldAsk: row.goldAsk,
+      silverBid: row.silverBid,
+      silverAsk: row.silverAsk,
+      provider: row.provider,
+      fxSource: row.fxSource,
+      fetchedAt: row.fetchedAt,
+    };
+  }
+
+  async saveLastMarketSpot(spot: LastMarketSpotRecord): Promise<void> {
+    await this.prisma.lastMarketSpot.upsert({
+      where: { id: 1 },
+      update: {
+        goldUsd: spot.goldUsd,
+        silverUsd: spot.silverUsd,
+        usdInr: spot.usdInr,
+        goldBid: spot.goldBid,
+        goldAsk: spot.goldAsk,
+        silverBid: spot.silverBid,
+        silverAsk: spot.silverAsk,
+        provider: spot.provider,
+        fxSource: spot.fxSource,
+        fetchedAt: spot.fetchedAt,
+      },
+      create: {
+        id: 1,
+        goldUsd: spot.goldUsd,
+        silverUsd: spot.silverUsd,
+        usdInr: spot.usdInr,
+        goldBid: spot.goldBid,
+        goldAsk: spot.goldAsk,
+        silverBid: spot.silverBid,
+        silverAsk: spot.silverAsk,
+        provider: spot.provider,
+        fxSource: spot.fxSource,
+        fetchedAt: spot.fetchedAt,
+      },
     });
   }
 

@@ -5,7 +5,7 @@ export interface FxQuote {
   source: string;
 }
 
-const FX_CACHE_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_FX_CACHE_TTL_MS = 5 * 60 * 1000;
 const FX_TIMEOUT_MS = 6_000;
 
 let cachedFx: FxQuote | null = null;
@@ -14,15 +14,18 @@ let cachedAtMs = 0;
 /**
  * Fetches live intraday USD/INR exchange rate from Yahoo Finance (`INR=X`) first,
  * falling back to open.er-api.com -> frankfurter.app -> cached stale FX,
- * with a 5-minute cache to keep external calls light.
+ * with configurable cache TTL to keep external calls light.
  */
-export async function fetchUsdInr(override?: number): Promise<FxQuote> {
+export async function fetchUsdInr(
+  override?: number,
+  cacheTtlMs: number = DEFAULT_FX_CACHE_TTL_MS
+): Promise<FxQuote> {
   if (override && override > 0) {
     return { rate: override, source: 'env-override' };
   }
 
   const now = Date.now();
-  if (cachedFx && now - cachedAtMs < FX_CACHE_TTL_MS) {
+  if (cachedFx && now - cachedAtMs < cacheTtlMs) {
     return cachedFx;
   }
 

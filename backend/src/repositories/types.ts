@@ -37,6 +37,19 @@ export interface DailyStatsRecord {
   lastPrice: number;
 }
 
+export interface LastMarketSpotRecord {
+  goldUsd: number;
+  silverUsd: number;
+  usdInr: number;
+  goldBid: number | null;
+  goldAsk: number | null;
+  silverBid: number | null;
+  silverAsk: number | null;
+  provider: string;
+  fxSource: string;
+  fetchedAt: Date;
+}
+
 export interface AdminUserRecord {
   id: string;
   email: string;
@@ -68,6 +81,9 @@ export interface AppRepository {
   ): Promise<DailyStatsRecord>;
   getDailyStats(dateIst: string): Promise<Record<RateItemId, DailyStatsRecord | undefined>>;
   resetDailyStats(dateIst: string): Promise<void>;
+
+  getLastMarketSpot(): Promise<LastMarketSpotRecord | null>;
+  saveLastMarketSpot(spot: LastMarketSpotRecord): Promise<void>;
 
   findAdminByEmail(email: string): Promise<AdminUserRecord | null>;
   findAdminById(id: string): Promise<AdminUserRecord | null>;

@@ -1,6 +1,7 @@
 import type { MarketSnapshot, MetalCode, SpotQuote } from '../types.js';
 import { fetchUsdInr } from './fx.js';
 import { formatNetworkError } from './networkError.js';
+import { loadSpotCache, saveSpotCache } from './spotCache.js';
 import type { MarketDataProvider } from './types.js';
 
 interface GoldApiComResponse {
@@ -15,6 +16,7 @@ interface GoldApiComProviderOptions {
   usdInrOverride?: number;
   cacheTtlMs?: number;
   staleFallbackMs?: number;
+  cacheFilePath?: string | false;
 }
 
 const METAL_TIMEOUT_MS = 8_000;
@@ -29,6 +31,7 @@ export class GoldApiComProvider implements MarketDataProvider {
   private readonly usdInrOverride?: number;
   private readonly cacheTtlMs: number;
   private readonly staleFallbackMs: number;
+  private readonly cacheFilePath?: string | false;
   private cachedSnapshot: MarketSnapshot | null = null;
   private cachedAtMs = 0;
   private lastWarnAtMs = 0;
@@ -37,11 +40,26 @@ export class GoldApiComProvider implements MarketDataProvider {
     this.usdInrOverride = options.usdInrOverride;
     this.cacheTtlMs = options.cacheTtlMs ?? 3_000;
     this.staleFallbackMs = options.staleFallbackMs ?? 24 * 60 * 60 * 1000;
+    this.cacheFilePath = options.cacheFilePath;
+
+    if (this.cacheFilePath !== false) {
+      const persisted = loadSpotCache(this.cacheFilePath);
+      if (persisted) {
+        this.cachedSnapshot = {
+          gold: persisted.gold,
+          silver: persisted.silver,
+          usdInr: this.usdInrOverride && this.usdInrOverride > 0 ? this.usdInrOverride : persisted.usdInr,
+          fxSource: persisted.fxSource,
+          fetchedAt: persisted.savedAt,
+          isStale: true,
+        };
+      }
+    }
   }
 
   async fetchSnapshot(): Promise<MarketSnapshot> {
     const now = Date.now();
-    if (this.cachedSnapshot && now - this.cachedAtMs < this.cacheTtlMs) {
+    if (this.cachedSnapshot && !this.cachedSnapshot.isStale && now - this.cachedAtMs < this.cacheTtlMs) {
       return this.cachedSnapshot;
     }
 
@@ -63,10 +81,25 @@ export class GoldApiComProvider implements MarketDataProvider {
 
       this.cachedSnapshot = snapshot;
       this.cachedAtMs = now;
+      if (this.cacheFilePath !== false) {
+        saveSpotCache(
+          {
+            gold: snapshot.gold,
+            silver: snapshot.silver,
+            usdInr: snapshot.usdInr,
+            fxSource: snapshot.fxSource,
+            savedAt: snapshot.fetchedAt,
+          },
+          this.cacheFilePath
+        );
+      }
       return snapshot;
     } catch (err) {
       const detail = formatNetworkError(err);
-      if (this.cachedSnapshot && now - this.cachedAtMs <= this.staleFallbackMs) {
+      if (
+        this.cachedSnapshot &&
+        (this.cachedAtMs === 0 || now - this.cachedAtMs <= this.staleFallbackMs)
+      ) {
         if (now - this.lastWarnAtMs > 120_000) {
           this.lastWarnAtMs = now;
           console.warn(`Using cached market snapshot after upstream hiccup: ${detail}`);

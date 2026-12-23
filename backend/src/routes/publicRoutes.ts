@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { z } from 'zod';
 import { NAVEEN_JEWELLERS_INFO, getIstStatus } from '../config/shopInfo.js';
 import type { AppRepository } from '../repositories/types.js';
@@ -37,7 +37,7 @@ export function createPublicRouter(rateService: RateService, repo: AppRepository
     });
   });
 
-  router.get('/rates/snapshot', async (_req, res) => {
+  const handleRatesSnapshot = async (_req: unknown, res: express.Response) => {
     try {
       const payload = await rateService.getLatestPayload();
       res.json(payload);
@@ -46,16 +46,21 @@ export function createPublicRouter(rateService: RateService, repo: AppRepository
         error: error instanceof Error ? error.message : 'Unable to fetch live rates.',
       });
     }
-  });
+  };
 
-  router.get('/rates/stream', (req, res) => {
+  const handleRatesStream = (req: express.Request, res: express.Response) => {
     rateService.addSseClient(res);
     req.on('close', () => {
       if (!res.writableEnded) {
         res.end();
       }
     });
-  });
+  };
+
+  router.get('/rates', handleRatesSnapshot);
+  router.get('/rates/snapshot', handleRatesSnapshot);
+  router.get('/stream', handleRatesStream);
+  router.get('/rates/stream', handleRatesStream);
 
   router.post('/calculate/new', async (req, res) => {
     const parsed = newQuoteSchema.safeParse(req.body);
